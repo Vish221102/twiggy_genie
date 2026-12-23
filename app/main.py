@@ -13,7 +13,7 @@ from app.config import settings
 from app.db import SessionLocal, init_db
 from app.guardrails import GuardrailViolation
 from app.mcp_server.server import mcp, mcp_asgi_app
-from app.routers import auth, cart, catalog, orders
+from app.routers import auth, cart, catalog, chat, orders
 from app.security import get_user_by_token
 from app.seed import seed_database
 from app.simulator import run_order_simulator
@@ -111,6 +111,7 @@ app.include_router(auth.router)
 app.include_router(catalog.router)
 app.include_router(cart.router)
 app.include_router(orders.router)
+app.include_router(chat.router)
 
 # The mounted MCP sub-app exposes its own /mcp route. Keep this last because
 # a root mount matches every path not handled by the REST routes above.
