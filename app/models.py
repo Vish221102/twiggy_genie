@@ -174,3 +174,23 @@ class OrderItem(Base):
     quantity: Mapped[int] = mapped_column(Integer, nullable=False)
 
     order: Mapped["Order"] = relationship(back_populates="items")
+
+
+class ChatConversation(Base):
+    """A user's persisted Genie conversation and its recent MCP observations."""
+
+    __tablename__ = "chat_conversations"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    # Store plain user/model turns so history can be rebuilt across API requests.
+    messages: Mapped[list[dict]] = mapped_column(JSON, nullable=False, default=list)
+    # Recent tool outputs help resolve follow-ups such as "show the second one".
+    # Tool data is always treated as untrusted context by the agent instructions.
+    tool_context: Mapped[list[dict]] = mapped_column(JSON, nullable=False, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
