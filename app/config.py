@@ -28,6 +28,13 @@ class Settings:
     eval_token_ttl_seconds: int = int(os.getenv("EVAL_TOKEN_TTL_SECONDS", "604800"))
     simulator_tick_seconds: int = int(os.getenv("SIMULATOR_TICK_SECONDS", "10"))
     simulator_enabled: bool = _parse_bool(os.getenv("SIMULATOR_ENABLED", "true"))
+    gemini_api_key: str | None = os.getenv("GEMINI_API_KEY")
+    gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    twiggy_api_base_url: str = os.getenv("TWIGGY_API_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
+    mcp_server_url: str = os.getenv(
+        "MCP_SERVER_URL",
+        f"{os.getenv('TWIGGY_API_BASE_URL', 'http://127.0.0.1:8000').rstrip('/')}/mcp",
+    )
     data_dir: Path = BASE_DIR / "data"
     cors_origins: tuple[str, ...] = tuple(
         origin.strip()
