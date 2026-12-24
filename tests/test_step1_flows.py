@@ -350,10 +350,14 @@ def test_high_value_order_requires_additional_confirmation(
     db_session, seeded_user_and_restaurant
 ):
     user, _ = seeded_user_and_restaurant
+
     add_to_cart(db_session, user, dish_id="DTEST1", quantity=14)
+
     preview = order_service.preview_order(db_session, user)
+
     assert preview.requires_high_value_confirm is True
 
+    # A normal placement attempt must fail.
     with pytest.raises(GuardrailViolation) as exc_info:
         order_service.place_order(
             db_session,
@@ -361,16 +365,35 @@ def test_high_value_order_requires_additional_confirmation(
             confirmation_id=preview.confirmation_id,
             high_value_confirmed=False,
         )
+
     assert exc_info.value.code == "HIGH_VALUE_CONFIRMATION_REQUIRED"
+
+    # Even setting the LLM-facing Boolean to True must not bypass approval.
+    with pytest.raises(GuardrailViolation) as exc_info:
+        order_service.place_order(
+            db_session,
+            user,
+            confirmation_id=preview.confirmation_id,
+            high_value_confirmed=True,
+        )
+
+    assert exc_info.value.code == "HIGH_VALUE_CONFIRMATION_REQUIRED"
+
+    # Only separately recorded approval should allow placement.
+    order_service.approve_high_value_order(
+        db_session,
+        user,
+        preview.confirmation_id,
+    )
 
     placed = order_service.place_order(
         db_session,
         user,
         confirmation_id=preview.confirmation_id,
-        high_value_confirmed=True,
     )
-    assert placed.status == "PLACED"
 
+    assert placed.status == "PLACED"
+    assert placed.total_amount > 2000
 
 def test_users_have_separate_carts(db_session, seeded_user_and_restaurant):
     from app.services.cart import view_cart
