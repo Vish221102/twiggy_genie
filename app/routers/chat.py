@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import json
+import re
+import time
 import uuid
 from typing import Any
 
@@ -33,6 +36,25 @@ MAX_TOOL_ROUNDS = 8
 MAX_HISTORY_MESSAGES = 20
 MAX_TOOL_CONTEXT_ITEMS = 8
 MAX_STORED_TOOL_RESULT_CHARS = 6_000
+
+# Use conservative pacing below the 15 requests/minute free-tier ceiling.
+# This limiter is process-local: run only one API worker for an evaluation, and
+# avoid sending requests to the same Gemini project from another server process.
+GEMINI_MIN_REQUEST_INTERVAL_SECONDS = 8.0
+GEMINI_MAX_QUOTA_RETRIES = 2
+GEMINI_RETRY_BUFFER_SECONDS = 2.0
+GEMINI_MAX_AUTOMATIC_RETRY_WAIT_SECONDS = 60.0
+_gemini_rate_limit_lock = asyncio.Lock()
+_last_gemini_request_started = 0.0
+
+
+class GeminiQuotaDeferred(Exception):
+    """A Gemini quota error that should be surfaced instead of waiting too long."""
+
+    def __init__(self, retry_after_seconds: float, provider_message: str = "") -> None:
+        super().__init__(provider_message or "Gemini quota is exhausted.")
+        self.retry_after_seconds = max(1.0, retry_after_seconds)
+        self.provider_message = provider_message
 
 ALLOWED_CHAT_TOOLS = {
     "search_restaurants",
@@ -201,6 +223,7 @@ class ChatResponse(BaseModel):
     conversation_id: str
     response: str
     tool_calls: list[ToolCallOut]
+    usage: dict[str, int] = Field(default_factory=dict)
 
 
 def simplify_json_schema(value: Any) -> Any:
@@ -314,6 +337,128 @@ def tool_result_payload(result: Any) -> dict[str, Any]:
         "result": "\n".join(messages)
         or "The tool returned no structured data."
     }
+
+
+def _is_gemini_quota_error(exc: Exception) -> bool:
+    """Return True only for Gemini rate-limit/quota exhaustion errors."""
+
+    for attribute in ("code", "status_code"):
+        value = getattr(exc, attribute, None)
+        if value == 429 or str(value) == "429":
+            return True
+
+    message = str(exc).lower()
+    return (
+        "429" in message
+        or "resource_exhausted" in message
+        or "quota exceeded" in message
+        or "requests per minute limit exceeded" in message
+    )
+
+
+def _gemini_retry_delay_seconds(exc: Exception, attempt: int) -> float:
+    """Extract Gemini's suggested delay, falling back to exponential backoff."""
+
+    message = str(exc)
+    patterns = (
+        r"retry\s+in\s+(\d+(?:\.\d+)?)\s*s",
+        r"retryDelay['\"]?\s*:\s*['\"](\d+(?:\.\d+)?)s",
+    )
+    for pattern in patterns:
+        match = re.search(pattern, message, flags=re.IGNORECASE)
+        if match:
+            return max(1.0, float(match.group(1)))
+
+    # Fallback when the SDK error does not include RetryInfo.
+    return min(5.0 * (2 ** attempt), 60.0)
+
+
+async def _wait_for_gemini_request_slot() -> None:
+    """Pace this application worker conservatively below 15 requests/minute."""
+
+    global _last_gemini_request_started
+
+    async with _gemini_rate_limit_lock:
+        now = time.monotonic()
+        wait_seconds = (
+            GEMINI_MIN_REQUEST_INTERVAL_SECONDS
+            - (now - _last_gemini_request_started)
+        )
+        if wait_seconds > 0:
+            await asyncio.sleep(wait_seconds)
+        _last_gemini_request_started = time.monotonic()
+
+
+async def _generate_content_with_quota_retry(
+    gemini_client: Any,
+    **kwargs: Any,
+) -> Any:
+    """Call Gemini with pacing and only retry short, actionable quota delays.
+
+    Daily quota exhaustion can include a RetryInfo measured in many hours.
+    Never keep an HTTP chat request open for that duration: surface a 429 to
+    the caller with Retry-After information instead.
+    """
+
+    for attempt in range(GEMINI_MAX_QUOTA_RETRIES + 1):
+        await _wait_for_gemini_request_slot()
+        try:
+            return await gemini_client.models.generate_content(**kwargs)
+        except Exception as exc:
+            if not _is_gemini_quota_error(exc):
+                raise
+
+            provider_delay = _gemini_retry_delay_seconds(exc, attempt)
+            if provider_delay > GEMINI_MAX_AUTOMATIC_RETRY_WAIT_SECONDS:
+                logger.warning(
+                    "Gemini quota exhausted; provider requested %.1f seconds. "
+                    "Stopping automatic retry instead of holding the chat request.",
+                    provider_delay,
+                )
+                raise GeminiQuotaDeferred(provider_delay, str(exc)) from exc
+
+            if attempt >= GEMINI_MAX_QUOTA_RETRIES:
+                logger.warning(
+                    "Gemini quota remained exhausted after %s short retries; "
+                    "provider retry hint was %.1f seconds.",
+                    GEMINI_MAX_QUOTA_RETRIES,
+                    provider_delay,
+                )
+                raise GeminiQuotaDeferred(provider_delay, str(exc)) from exc
+
+            retry_delay = provider_delay + GEMINI_RETRY_BUFFER_SECONDS
+            logger.warning(
+                "Gemini quota limit reached; retrying in %.1f seconds "
+                "(attempt %s/%s)",
+                retry_delay,
+                attempt + 1,
+                GEMINI_MAX_QUOTA_RETRIES,
+            )
+            await asyncio.sleep(retry_delay)
+
+    raise RuntimeError("Gemini generation ended without a response.")
+
+
+def _record_gemini_usage(
+    response: Any,
+    usage_totals: dict[str, int],
+) -> None:
+    """Add token usage from one Gemini API response to the request totals."""
+
+    metadata = getattr(response, "usage_metadata", None)
+
+    if metadata is None:
+        return
+
+    usage_totals["prompt_tokens"] += int(
+        getattr(metadata, "prompt_token_count", 0) or 0
+    )
+    usage_totals["output_tokens"] += int(
+        getattr(metadata, "candidates_token_count", 0) or 0
+    )
+    usage_totals["total_tokens"] += int(
+        getattr(metadata, "total_token_count", 0) or 0
+    )
 
 
 def _trim_tool_observation(
@@ -530,6 +675,11 @@ async def chat(
 
     tool_events: list[ToolCallOut] = []
     new_observations: list[dict[str, Any]] = []
+    usage_totals = {
+        "prompt_tokens": 0,
+        "output_tokens": 0,
+        "total_tokens": 0,
+    }
 
     api_base_url = settings.twiggy_api_base_url
     mcp_url = settings.mcp_server_url or f"{api_base_url}/mcp"
@@ -566,7 +716,8 @@ async def chat(
                     api_key=settings.gemini_api_key
                 ).aio as gemini_client:
 
-                    response = await gemini_client.models.generate_content(
+                    response = await _generate_content_with_quota_retry(
+                        gemini_client,
                         model=settings.gemini_model,
                         contents=contents,
                         config=types.GenerateContentConfig(
@@ -574,6 +725,7 @@ async def chat(
                             tools=[gemini_tool],
                         ),
                     )
+                    _record_gemini_usage(response, usage_totals)
 
                     # Execute Gemini-selected MCP tools. Avoid hammering an
                     # unavailable or failing operation with identical retries.
@@ -722,16 +874,19 @@ async def chat(
                         if tool_error_in_round:
                             # A failed tool should be explained to the user, not
                             # retried repeatedly by the model in the same turn.
-                            response = await gemini_client.models.generate_content(
+                            response = await _generate_content_with_quota_retry(
+                        gemini_client,
                                 model=settings.gemini_model,
                                 contents=contents,
                                 config=types.GenerateContentConfig(
                                     system_instruction=SYSTEM_INSTRUCTIONS,
                                 ),
                             )
+                            _record_gemini_usage(response, usage_totals)
                             break
 
-                        response = await gemini_client.models.generate_content(
+                        response = await _generate_content_with_quota_retry(
+                        gemini_client,
                             model=settings.gemini_model,
                             contents=contents,
                             config=types.GenerateContentConfig(
@@ -739,6 +894,7 @@ async def chat(
                                 tools=[gemini_tool],
                             ),
                         )
+                        _record_gemini_usage(response, usage_totals)
 
                     else:
                         raise RuntimeError(
@@ -757,7 +913,43 @@ async def chat(
     except HTTPException:
         raise
 
+    except GeminiQuotaDeferred as exc:
+        retry_after = max(1, int(exc.retry_after_seconds + 0.999))
+        logger.warning(
+            "Returning Gemini quota response to client; retry_after=%s seconds",
+            retry_after,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail={
+                "code": "GEMINI_QUOTA_EXHAUSTED",
+                "message": (
+                    "Gemini's API quota is exhausted. The provider requested "
+                    f"a retry after approximately {retry_after} seconds. "
+                    "The server stopped automatic retries rather than keeping "
+                    "this chat request open. Check the Gemini AI Studio quota "
+                    "dashboard before retrying."
+                ),
+                "retry_after_seconds": retry_after,
+            },
+            headers={"Retry-After": str(retry_after)},
+        ) from exc
+
     except Exception as exc:
+        if _is_gemini_quota_error(exc):
+            logger.exception("Gemini quota remained exhausted after retries")
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail={
+                    "code": "GEMINI_QUOTA_EXHAUSTED",
+                    "message": (
+                        "Gemini's API quota is still exhausted after short "
+                        "automatic retries. Check the Gemini AI Studio quota "
+                        "dashboard and retry when capacity is available."
+                    ),
+                },
+            ) from exc
+
         logger.exception("Twiggy Genie chat request failed")
 
         raise HTTPException(
@@ -788,4 +980,5 @@ async def chat(
         conversation_id=conversation.id,
         response=assistant_text,
         tool_calls=tool_events,
+        usage=usage_totals,
     )
