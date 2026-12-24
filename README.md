@@ -1,29 +1,47 @@
-An AI-powered food ordering assistant built for the India AI Open 2026 Round 2 challenge.
+# Twiggy Commerce API (Step 1)
 
-Overview:
+FastAPI backend for the Twiggy Genie MCP ordering system.
 
-Twiggy Genie aims to simplify food discovery and ordering through a conversational AI interface.
+## Quickstart
 
-Technology Stack:
+```bash
+python -m venv .venv
+source .venv/bin/activate  # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+cp .env.example .env
 
-Python
+# Seed dataset (R001–R120, D0001–D3000) — also runs automatically on startup if DB is empty
+python -m app.seed
 
-FastAPI
+# Run server
+uvicorn app.main:app --reload
+```
 
-SQLite
+Open interactive API docs at http://127.0.0.1:8000/docs
 
-Model Context Protocol (MCP)
+## Get a Test Token (POST /api/eval/token)
 
-React (for the Genie web interface)
+```bash
+curl -X POST http://127.0.0.1:8000/api/eval/token \
+  -H "Content-Type: application/json" \
+  -d '{"diet": "veg", "allergens": ["peanut"], "city": "Bengaluru", "budget": 500}'
+```
 
-Core Features:
+Use the returned token as Authorization: Bearer <token>.
 
-Restaurant and menu discovery
+## Run Tests
 
-Dietary and allergen-aware recommendations
+```bash
+python -m pytest -q
+```
 
-Cart and order management
 
-Secure checkout with confirmation safeguards
+## Local configuration and database upgrades
 
-MCP tools for AI-powered interactions
+Keep the real '.env' file, API keys,`.venv', and local database files out of
+Git commits and shared project archives. Copy '.env.example' to '.env' and add
+your own server-side credentials locally.
+
+On startup, the application creates missing tables and applies the additive
+SQLite/PostgreSQL schema upgrades defined in 'app/db.py. Existing local data
+is preserved; do not delete 'twiggy.db' to apply a schema update.
