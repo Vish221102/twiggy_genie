@@ -143,6 +143,19 @@ def preview_order(
         ),
     )
 
+def record_high_value_approval(
+    ctx: Context,
+    confirmation_id: str,
+) -> dict:
+    """Record explicit high-value approval for the authenticated user."""
+    return _execute_for_user(
+        ctx,
+        lambda db, user: order_service.approve_high_value_order(
+            db,
+            user,
+            confirmation_id,
+        ),
+    )
 
 @mcp.tool()
 def place_order(

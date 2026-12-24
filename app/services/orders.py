@@ -211,6 +211,47 @@ def preview_order(
         message=message,
     )
 
+def approve_high_value_order(
+    db: Session,
+    user: User,
+    confirmation_id: str,
+) -> dict:
+    confirmation = db.get(OrderConfirmation, confirmation_id)
+
+    if confirmation is None or confirmation.user_id != user.id:
+        raise GuardrailViolation(
+            code="INVALID_CONFIRMATION",
+            message="Invalid order confirmation."
+        )
+
+    now = datetime.now(timezone.utc)
+
+    if confirmation.used_at is not None:
+        raise GuardrailViolation(
+            code="CONFIRMATION_ALREADY_USED",
+            message="This order confirmation has already been used."
+        )
+
+    if _ensure_aware_utc(confirmation.expires_at) <= now:
+        raise GuardrailViolation(
+            code="CONFIRMATION_EXPIRED",
+            message="This order preview has expired. Please create a new preview."
+        )
+
+    if not confirmation.requires_high_value_confirm:
+        raise GuardrailViolation(
+            code="HIGH_VALUE_APPROVAL_NOT_REQUIRED",
+            message="This order does not require additional high-value approval."
+        )
+
+    confirmation.high_value_approved_at = now
+    db.commit()
+
+    return {
+        "approved": True,
+        "confirmation_id": confirmation.id,
+        "message": "High-value order approval recorded."
+    }
 
 def place_order(
     db: Session,
@@ -287,17 +328,14 @@ def place_order(
         )
 
     requires_high_value = cart.total_amount > settings.high_value_threshold_inr
-    if (confirmation.requires_high_value_confirm or requires_high_value) and not high_value_confirmed:
-        raise GuardrailViolation(
-            code="HIGH_VALUE_CONFIRMATION_REQUIRED",
-            message=(
-                f"Order total is ₹{cart.total_amount} (above "
-                f"₹{settings.high_value_threshold_inr}). Ask the user to confirm "
-                "again and pass high_value_confirmed=true."
-            ),
-            status_code=422,
-        )
 
+    if confirmation.requires_high_value_confirm or requires_high_value:
+        if confirmation.high_value_approved_at is None:
+            raise GuardrailViolation(
+                code="HIGH_VALUE_CONFIRMATION_REQUIRED",
+                message="Explicit user approval is required for orders above ₹2,000.",
+                status_code=422,
+            )
     # Atomically claim the confirmation. Only one concurrent request can change
     # used_at from NULL to a timestamp. This update is part of the order transaction.
     try:
