@@ -15,3 +15,17 @@ node_modules/
 *.db-shm
 *.sqlite-wal
 *.sqlite-shm
+frontend/.env.local
+
+# Frontend dependencies and builds
+node_modules/
+dist/
+
+# IDE and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Netlify
+.netlify/
