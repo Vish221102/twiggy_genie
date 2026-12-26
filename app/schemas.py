@@ -167,7 +167,9 @@ class OrderPreviewOut(BaseModel):
     requires_high_value_confirm: bool
     message: str
 
-
+class HighValueApprovalRequest(BaseModel):
+    confirmation_id: str = Field(..., min_length=8)
+    
 class PlaceOrderRequest(BaseModel):
     confirmation_id: str = Field(..., min_length=8)
     high_value_confirmed: bool = False
