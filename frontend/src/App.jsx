@@ -475,7 +475,7 @@ function App() {
                   {messages.map((item, index) => (
                     <div
                       key={index}
-                      ref={index === messages.length - 1 ? latestChatMessageRef : null}
+                      ref={index === messages.length - 1 && !loading ? latestChatMessageRef : null}
                       className={`chat-message ${item.role}`}
                     >
                       <div className="assistant-avatar">
