@@ -198,3 +198,215 @@ class ChatConversation(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
     )
+
+# --- Group Ordering / Host Mode ---
+
+class GroupOrderSession(Base):
+    """A restaurant-locked group order controlled by one authenticated host."""
+
+    __tablename__ = "group_order_sessions"
+    __table_args__ = (
+        CheckConstraint(
+            "max_guests >= 1 AND max_guests <= 50",
+            name="ck_group_order_max_guests",
+        ),
+        CheckConstraint(
+            "status IN ('OPEN', 'LOCKED', 'PLACED', 'CANCELLED', 'EXPIRED')",
+            name="ck_group_order_status",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    host_user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    restaurant_id: Mapped[str] = mapped_column(
+        ForeignKey("restaurants.id"),
+        nullable=False,
+    )
+
+    # Only the SHA-256 hash of the shareable invitation token is persisted.
+    invite_token_hash: Mapped[str] = mapped_column(
+        String(64), unique=True, index=True, nullable=False
+    )
+
+    status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="OPEN", index=True
+    )
+    max_guests: Mapped[int] = mapped_column(Integer, nullable=False, default=20)
+
+        # Hashed host PIN; never store the actual four digits.
+    host_pin_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+
+    pin_failed_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+    pin_locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+    placed_order_id: Mapped[str | None] = mapped_column(
+        ForeignKey("orders.id"),
+        unique=True,
+        nullable=True,
+    )
+
+    members: Mapped[list["GroupOrderMember"]] = relationship(
+        back_populates="session",
+        cascade="all, delete-orphan",
+    )
+    items: Mapped[list["GroupOrderItem"]] = relationship(
+        back_populates="session",
+        cascade="all, delete-orphan",
+    )
+    confirmations: Mapped[list["GroupOrderConfirmation"]] = relationship(
+        back_populates="session",
+        cascade="all, delete-orphan",
+    )
+
+
+class GroupOrderMember(Base):
+    """The host or a guest participating in a group order."""
+
+    __tablename__ = "group_order_members"
+    __table_args__ = (
+        CheckConstraint(
+            "role IN ('HOST', 'GUEST')",
+            name="ck_group_member_role",
+        ),
+        UniqueConstraint(
+            "group_id",
+            "user_id",
+            name="uq_group_member_user",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    group_id: Mapped[str] = mapped_column(
+        ForeignKey("group_order_sessions.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    user_id: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=True,
+    )
+
+    display_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    role: Mapped[str] = mapped_column(String(12), nullable=False, default="GUEST")
+
+    # Guests authenticate with individual opaque tokens.
+    # The raw token is never stored in the database.
+    access_token_hash: Mapped[str | None] = mapped_column(
+        String(64), unique=True, index=True, nullable=True
+    )
+
+    diet: Mapped[str] = mapped_column(String(20), nullable=False, default="veg")
+    allergens: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    joined_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+
+    session: Mapped["GroupOrderSession"] = relationship(back_populates="members")
+    items: Mapped[list["GroupOrderItem"]] = relationship(
+        back_populates="member",
+        cascade="all, delete-orphan",
+    )
+
+
+class GroupOrderItem(Base):
+    """A dish and quantity selected by one group participant."""
+
+    __tablename__ = "group_order_items"
+    __table_args__ = (
+        UniqueConstraint(
+            "member_id",
+            "dish_id",
+            name="uq_group_member_dish",
+        ),
+        CheckConstraint(
+            "quantity >= 1 AND quantity <= 50",
+            name="ck_group_item_quantity",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+
+    group_id: Mapped[str] = mapped_column(
+        ForeignKey("group_order_sessions.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    member_id: Mapped[str] = mapped_column(
+        ForeignKey("group_order_members.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    dish_id: Mapped[str] = mapped_column(
+        ForeignKey("dishes.id"),
+        nullable=False,
+    )
+
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+
+    session: Mapped["GroupOrderSession"] = relationship(back_populates="items")
+    member: Mapped["GroupOrderMember"] = relationship(back_populates="items")
+
+
+class GroupOrderConfirmation(Base):
+    """Expiring, single-use checkout confirmation for a group order."""
+
+    __tablename__ = "group_order_confirmations"
+
+    id: Mapped[str] = mapped_column(String(48), primary_key=True)
+
+    group_id: Mapped[str] = mapped_column(
+        ForeignKey("group_order_sessions.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    host_user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+
+    cart_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    items_snapshot: Mapped[list[dict]] = mapped_column(JSON, nullable=False)
+
+    subtotal: Mapped[int] = mapped_column(Integer, nullable=False)
+    delivery_fee: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    total_amount: Mapped[int] = mapped_column(Integer, nullable=False)
+    delivery_address: Mapped[str] = mapped_column(Text, nullable=False)
+    eta_minutes: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    requires_high_value_confirm: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False
+    )
+    high_value_approved_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    session: Mapped["GroupOrderSession"] = relationship(
+        back_populates="confirmations"
+    )

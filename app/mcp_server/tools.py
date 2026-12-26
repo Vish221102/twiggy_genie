@@ -16,10 +16,12 @@ from app.schemas import (
     OrderOut,
     OrderPreviewOut,
     RestaurantSummary,
+    UsualOrderOut,
 )
 from app.services import cart as cart_service
 from app.services import catalog as catalog_service
 from app.services import orders as order_service
+from app.services import memory as memory_service
 from app.mcp_server import mcp
 from app.mcp_server.auth import authenticated_session
 
@@ -79,22 +81,37 @@ def search_restaurants(
 def get_menu(
     ctx: Context,
     restaurant_id: str,
-    only_safe: bool = False,
     max_price: int | None = None,
     min_spice: int | None = None,
     max_spice: int | None = None,
 ) -> MenuResponse:
-    """Get a restaurant's menu, including dish safety flags and estimated delivery times."""
+    """Get only dishes that are safe for the authenticated user's profile."""
+
     return _execute_for_user(
         ctx,
         lambda db, user: catalog_service.get_menu(
             db,
             user,
             restaurant_id,
-            only_safe=only_safe,
+            only_safe=True,
             max_price=max_price,
             min_spice=min_spice,
             max_spice=max_spice,
+        ),
+    )
+
+
+@mcp.tool()
+def get_usual_order(ctx: Context, restaurant_id: str) -> UsualOrderOut:
+    """Retrieve this authenticated user's most frequent dishes at a restaurant.
+
+    First resolve the restaurant with search_restaurants, then pass its exact ID.
+    This tool only reads order history; it never adds items to the cart.
+    """
+    return _execute_for_user(
+        ctx,
+        lambda db, user: memory_service.get_usual_order(
+            db, user, restaurant_id=restaurant_id
         ),
     )
 
@@ -143,6 +160,7 @@ def preview_order(
         ),
     )
 
+@mcp.tool()
 def record_high_value_approval(
     ctx: Context,
     confirmation_id: str,

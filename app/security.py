@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.db import get_db
-from app.models import AuthToken, User
+from app.models import AuthToken, User, GroupOrderMember, GroupOrderSession
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -97,3 +97,56 @@ def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
     return user
+
+def get_current_group_member(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    db: Session = Depends(get_db),
+) -> GroupOrderMember:
+    """Authenticate a guest using their independent group access token."""
+
+    if credentials is None or credentials.scheme.lower() != "bearer":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Missing or invalid group access token.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    member = db.execute(
+        select(GroupOrderMember).where(
+            GroupOrderMember.access_token_hash == hash_token(
+                credentials.credentials
+            )
+        )
+    ).scalar_one_or_none()
+
+    if member is None or not member.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or inactive group access token.",
+        )
+
+    group = db.get(GroupOrderSession, member.group_id)
+
+    if group is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Group session not found.",
+        )
+
+    if _as_utc(group.expires_at) <= datetime.now(timezone.utc):
+        if group.status in {"OPEN", "LOCKED"}:
+            group.status = "EXPIRED"
+            db.commit()
+
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail="This group session has expired.",
+        )
+
+    if group.status not in {"OPEN", "LOCKED"}:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This group session is no longer active.",
+        )
+
+    return member

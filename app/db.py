@@ -1,12 +1,18 @@
 """SQLAlchemy 2.0 database setup supporting both SQLite (local) and PostgreSQL (Neon/Supabase)."""
 
 from collections.abc import Generator
+
 from sqlalchemy import create_engine, event, inspect
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.config import settings
 
-connect_args = {"check_same_thread": False} if settings.database_url.startswith("sqlite") else {}
+
+connect_args = (
+    {"check_same_thread": False}
+    if settings.database_url.startswith("sqlite")
+    else {}
+)
 
 engine = create_engine(
     settings.database_url,
@@ -15,8 +21,10 @@ engine = create_engine(
     future=True,
 )
 
+
 # Enforce foreign key constraints on SQLite
 if settings.database_url.startswith("sqlite"):
+
     @event.listens_for(engine, "connect")
     def _set_sqlite_pragma(dbapi_connection, _connection_record):
         cursor = dbapi_connection.cursor()
@@ -24,7 +32,12 @@ if settings.database_url.startswith("sqlite"):
         cursor.close()
 
 
-SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
+SessionLocal = sessionmaker(
+    bind=engine,
+    autoflush=False,
+    autocommit=False,
+    expire_on_commit=False,
+)
 
 
 class Base(DeclarativeBase):
@@ -42,46 +55,96 @@ def get_db() -> Generator[Session, None, None]:
 def migrate_schema(target_engine=engine) -> list[str]:
     """Apply small, backwards-compatible migrations to an existing database.
 
-    SQLAlchemy's ``create_all`` creates missing tables, but it does not add new
-    columns to tables that already exist. Keep these additive migrations here
-    so local SQLite databases created by earlier versions upgrade on startup.
+    SQLAlchemy's create_all() creates missing tables, but it does not add
+    new columns to tables that already exist.
+
+    Keep additive migrations here so existing SQLite and PostgreSQL
+    databases can be upgraded safely.
     """
+
     applied: list[str] = []
 
     with target_engine.begin() as connection:
         inspector = inspect(connection)
-        if "order_confirmations" not in inspector.get_table_names():
-            return applied
+        tables = set(inspector.get_table_names())
+        dialect = target_engine.dialect.name
 
-        columns = {
-            column["name"]
-            for column in inspector.get_columns("order_confirmations")
-        }
+        if dialect not in {"sqlite", "postgresql"}:
+            raise RuntimeError(
+                f"Automatic schema migration is not configured "
+                f"for database dialect '{dialect}'."
+            )
 
-        if "high_value_approved_at" not in columns:
-            dialect = target_engine.dialect.name
-            if dialect == "sqlite":
+        # --------------------------------------------------
+        # Existing order confirmation migration
+        # --------------------------------------------------
+
+        if "order_confirmations" in tables:
+            columns = {
+                column["name"]
+                for column in inspector.get_columns("order_confirmations")
+            }
+
+            if "high_value_approved_at" not in columns:
+                column_type = (
+                    "DATETIME NULL"
+                    if dialect == "sqlite"
+                    else "TIMESTAMP WITH TIME ZONE NULL"
+                )
+
                 connection.exec_driver_sql(
                     "ALTER TABLE order_confirmations "
-                    "ADD COLUMN high_value_approved_at DATETIME NULL"
+                    f"ADD COLUMN high_value_approved_at {column_type}"
                 )
-            elif dialect == "postgresql":
-                connection.exec_driver_sql(
-                    "ALTER TABLE order_confirmations "
-                    "ADD COLUMN IF NOT EXISTS high_value_approved_at "
-                    "TIMESTAMP WITH TIME ZONE NULL"
+
+                applied.append(
+                    "order_confirmations.high_value_approved_at"
                 )
-            else:
-                raise RuntimeError(
-                    "Automatic schema migration is not configured for "
-                    f"database dialect '{dialect}'."
+
+        # --------------------------------------------------
+        # Host Mode: Group Order Session migrations
+        # --------------------------------------------------
+
+        if "group_order_sessions" in tables:
+            group_columns = {
+                column["name"]
+                for column in inspector.get_columns(
+                    "group_order_sessions"
                 )
-            applied.append("order_confirmations.high_value_approved_at")
+            }
+
+            migrations = {
+                "host_pin_hash": (
+                    "VARCHAR(255) NOT NULL DEFAULT ''"
+                ),
+                "pin_failed_attempts": (
+                    "INTEGER NOT NULL DEFAULT 0"
+                ),
+                "pin_locked_until": (
+                    "DATETIME NULL"
+                    if dialect == "sqlite"
+                    else "TIMESTAMP WITH TIME ZONE NULL"
+                ),
+            }
+
+            for column_name, column_definition in migrations.items():
+                if column_name not in group_columns:
+                    connection.exec_driver_sql(
+                        "ALTER TABLE group_order_sessions "
+                        f"ADD COLUMN {column_name} {column_definition}"
+                    )
+
+                    applied.append(
+                        f"group_order_sessions.{column_name}"
+                    )
 
     return applied
 
 
 def init_db(target_engine=engine) -> None:
+    """Create missing tables and apply additive schema migrations."""
+
     from app import models  # noqa: F401
+
     Base.metadata.create_all(bind=target_engine)
     migrate_schema(target_engine)

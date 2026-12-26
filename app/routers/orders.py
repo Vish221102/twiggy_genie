@@ -35,7 +35,8 @@ def preview_order(
         user,
         max_total=payload.max_total if payload is not None else None,
     )
-    
+
+
 @router.post("/approve-high-value")
 def approve_high_value_order(
     payload: HighValueApprovalRequest,
@@ -47,6 +48,7 @@ def approve_high_value_order(
         user,
         confirmation_id=payload.confirmation_id,
     )
+
 
 @router.post("/place", response_model=OrderOut, status_code=status.HTTP_201_CREATED)
 def place_order(
