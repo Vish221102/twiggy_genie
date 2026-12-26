@@ -62,7 +62,33 @@ function App() {
 
   const checkoutPanelRef = useRef(null);
   const latestChatMessageRef = useRef(null);
+  const chatContentRef = useRef(null);
+  const shouldAutoScrollRef = useRef(true);
+  const previousChatScrollTopRef = useRef(0);
   const menuSectionRef = useRef(null);
+
+  const handleChatScroll = useCallback(() => {
+    const container = chatContentRef.current;
+    if (!container) return;
+
+    const latestMessage = latestChatMessageRef.current;
+    const containerRect = container.getBoundingClientRect();
+    const latestMessageRect = latestMessage?.getBoundingClientRect();
+
+    const latestMessageIsVisible =
+      latestMessageRect &&
+      latestMessageRect.bottom >= containerRect.top &&
+      latestMessageRect.bottom <= containerRect.bottom + 140;
+
+    if (latestMessageIsVisible) {
+      shouldAutoScrollRef.current = true;
+    } else if (container.scrollTop < previousChatScrollTopRef.current) {
+      // The user is reading older content; pause automatic scrolling.
+      shouldAutoScrollRef.current = false;
+    }
+
+    previousChatScrollTopRef.current = container.scrollTop;
+  }, []);
 
   useEffect(() => {
     if (checkoutPreview) {
@@ -74,21 +100,13 @@ function App() {
   }, [checkoutPreview]);
 
   useEffect(() => {
-    const latestMessage = messages[messages.length - 1];
+    if (!shouldAutoScrollRef.current) return;
 
-    const isTrackingResult =
-      latestMessage?.role === "assistant" &&
-      latestMessage.toolCalls?.some((tool) =>
-        [tool.name, tool.tool, tool.tool_name].includes("track_order")
-      );
-
-    if (isTrackingResult) {
-      latestChatMessageRef.current?.scrollIntoView({
-        behavior: "smooth",
-        block: "center",
-      });
-    }
-  }, [messages]);
+    latestChatMessageRef.current?.scrollIntoView({
+      behavior: "smooth",
+      block: "end",
+    });
+  }, [messages, loading]);
 
   useEffect(() => {
     if (selectedRestaurant && !menuLoading) {
@@ -286,6 +304,8 @@ function App() {
     setMessage("");
     setError("");
 
+    // A newly submitted prompt should bring the new exchange into view.
+    shouldAutoScrollRef.current = true;
     setMessages((prev) => [...prev, { role: "user", content: userMessage }]);
 
     setLoading(true);
@@ -358,13 +378,6 @@ function App() {
           </button>
         </div>
 
-        <div className="sidebar-bottom" title={profileError || profile?.email || ""}>
-          <div className="profile-avatar">{profileInitial}</div>
-          <div className="profile-copy">
-            <strong>{profileName}</strong>
-            <p>{profile?.email || (profileLoading ? "Loading account..." : "Check API authentication")}</p>
-          </div>
-        </div>
       </aside>
 
       <main className="main-area">
@@ -380,8 +393,24 @@ function App() {
             )}
           </div>
 
-          <div className="location">
-            📍 {profile?.city || (profileLoading ? "Loading location..." : "Location unavailable")}
+          <div className="topbar-right">
+            <div className="location">
+              📍 {profile?.city || (profileLoading ? "Loading location..." : "Location unavailable")}
+            </div>
+
+            <div
+              className="topbar-account"
+              title={profileError || profile?.email || ""}
+            >
+              <div className="profile-avatar">{profileInitial}</div>
+              <div className="topbar-account-copy">
+                <strong>{profileName}</strong>
+                <span>
+                  {profile?.email ||
+                    (profileLoading ? "Loading account..." : "Check API authentication")}
+                </span>
+              </div>
+            </div>
           </div>
         </header>
 
@@ -391,7 +420,11 @@ function App() {
           ) : (
             <>
           <section className="chat-section">
-            <div className="chat-content">
+            <div
+              className="chat-content"
+              ref={chatContentRef}
+              onScroll={handleChatScroll}
+            >
               {messages.length === 0 ? (
                 <>
                   <div className="welcome-icon">🥗</div>
@@ -442,7 +475,7 @@ function App() {
                   {messages.map((item, index) => (
                     <div
                       key={index}
-                      ref={index === messages.length - 1 ? latestChatMessageRef : null}
+                      ref={index === messages.length - 1 && !loading ? latestChatMessageRef : null}
                       className={`chat-message ${item.role}`}
                     >
                       <div className="assistant-avatar">
@@ -482,7 +515,10 @@ function App() {
                   ))}
 
                   {loading && (
-                    <div className="chat-message assistant">
+                    <div
+                      ref={latestChatMessageRef}
+                      className="chat-message assistant"
+                    >
                       <div className="assistant-avatar">✦</div>
                       <div className="message-bubble">
                         <strong>Genie</strong>
