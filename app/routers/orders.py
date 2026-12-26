@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.db import SessionLocal, get_db
 from app.models import User
 from app.schemas import (
+    HighValueApprovalRequest
     OrderOut,
     OrderPreviewOut,
     OrderPreviewRequest,
@@ -34,7 +35,18 @@ def preview_order(
         user,
         max_total=payload.max_total if payload is not None else None,
     )
-
+    
+@router.post("/approve-high-value")
+def approve_high_value_order(
+    payload: HighValueApprovalRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return order_service.approve_high_value_order(
+        db,
+        user,
+        confirmation_id=payload.confirmation_id,
+    )
 
 @router.post("/place", response_model=OrderOut, status_code=status.HTTP_201_CREATED)
 def place_order(
