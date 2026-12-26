@@ -27,14 +27,48 @@ const suggestions = [
   "Surprise me!",
 ];
 
+const CHAT_SESSION_KEY = "twiggy.genie.chat.session";
+
+function loadSavedChat() {
+  try {
+    const raw = sessionStorage.getItem(CHAT_SESSION_KEY);
+    if (!raw) return { conversationId: null, messages: [] };
+
+    const saved = JSON.parse(raw);
+    if (!saved || !Array.isArray(saved.messages)) {
+      return { conversationId: null, messages: [] };
+    }
+
+    const messages = saved.messages.filter(
+      (item) =>
+        item &&
+        (item.role === "user" || item.role === "assistant") &&
+        typeof item.content === "string"
+    );
+
+    return {
+      conversationId:
+        typeof saved.conversationId === "string"
+          ? saved.conversationId
+          : null,
+      messages,
+    };
+  } catch {
+    return { conversationId: null, messages: [] };
+  }
+}
+
 function MainApp() {
+  const [initialChat] = useState(loadSavedChat);
   const [activeView, setActiveView] = useState("chat");
   const [profile, setProfile] = useState(null);
   const [profileLoading, setProfileLoading] = useState(true);
   const [profileError, setProfileError] = useState("");
   const [message, setMessage] = useState("");
-  const [messages, setMessages] = useState([]);
-  const [conversationId, setConversationId] = useState(null);
+  const [messages, setMessages] = useState(initialChat.messages);
+  const [conversationId, setConversationId] = useState(
+    initialChat.conversationId
+  );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
@@ -95,6 +129,22 @@ function MainApp() {
 
     previousChatScrollTopRef.current = container.scrollTop;
   }, []);
+
+  // Preserve the active conversation across page refreshes in this browser tab.
+  useEffect(() => {
+    try {
+      if (messages.length === 0 && !conversationId) {
+        sessionStorage.removeItem(CHAT_SESSION_KEY);
+      } else {
+        sessionStorage.setItem(
+          CHAT_SESSION_KEY,
+          JSON.stringify({ conversationId, messages })
+        );
+      }
+    } catch {
+      // Chat should remain usable if browser storage is unavailable or full.
+    }
+  }, [conversationId, messages]);
 
   useEffect(() => {
     if (checkoutPreview) {
@@ -343,6 +393,12 @@ function MainApp() {
     setConversationId(null);
     setError("");
     setMessage("");
+
+    try {
+      sessionStorage.removeItem(CHAT_SESSION_KEY);
+    } catch {
+      // Ignore storage errors; the in-memory chat is still reset.
+    }
   };
 
   const rupees = (amount) =>
