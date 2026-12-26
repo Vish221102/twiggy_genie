@@ -1,4 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
+
+import GuestGroupPage from "./GuestGroupPage";
+
 import {
   sendChatMessage,
   fetchRestaurants,
@@ -11,7 +14,10 @@ import {
   placeOrder,
   fetchProfile,
 } from "./api";
+
 import OrdersPage from "./OrdersPage";
+import GroupOrdersPage from "./GroupOrdersPage";
+
 import "./App.css";
 
 const suggestions = [
@@ -21,7 +27,7 @@ const suggestions = [
   "Surprise me!",
 ];
 
-function App() {
+function MainApp() {
   const [activeView, setActiveView] = useState("chat");
   const [profile, setProfile] = useState(null);
   const [profileLoading, setProfileLoading] = useState(true);
@@ -376,6 +382,13 @@ function App() {
           >
             ◷ &nbsp; Your Orders
           </button>
+          <button
+            className={`nav-item ${activeView === "groups" ? "active" : ""}`}
+            type="button"
+            onClick={() => setActiveView("groups")}
+          >
+            👥 &nbsp; Group Orders
+          </button>
         </div>
 
       </aside>
@@ -384,7 +397,11 @@ function App() {
         <header className="topbar">
           <div>
             <span className="topbar-title">
-              {activeView === "orders" ? "Your Orders" : "Genie Assistant"}
+              {activeView === "orders"
+                ? "Your Orders"
+                : activeView === "groups"
+                  ? "Group Orders"
+                  : "Genie Assistant"}
             </span>
             {activeView === "chat" && (
               <span className="online-status">
@@ -414,8 +431,14 @@ function App() {
           </div>
         </header>
 
-        <div className="content-layout">
-          {activeView === "orders" ? (
+        <div
+          className={`content-layout ${
+            activeView === "groups" ? "group-orders-layout" : ""
+          }`}
+        >
+          {activeView === "groups" ? (
+            <GroupOrdersPage />
+          ) : activeView === "orders" ? (
             <OrdersPage rupees={rupees} />
           ) : (
             <>
@@ -1004,6 +1027,26 @@ function App() {
       </main>
     </div>
   );
+}
+
+function App() {
+  const match = window.location.pathname.match(
+    /^\/group\/([^/]+)\/?$/
+  );
+
+  if (match) {
+    let inviteToken;
+
+    try {
+      inviteToken = decodeURIComponent(match[1]);
+    } catch {
+      return <main>Invalid group invitation link.</main>;
+    }
+
+    return <GuestGroupPage inviteToken={inviteToken} />;
+  }
+
+  return <MainApp />;
 }
 
 export default App;
