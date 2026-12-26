@@ -202,6 +202,18 @@ function MainApp() {
     }
   }, []);
 
+  // Refresh after a successful Genie cart/order mutation without showing
+  // the full-page cart loading state.
+  const refreshCartAfterChat = useCallback(async () => {
+    try {
+      const data = await fetchCart();
+      setCart(data);
+      setCartError("");
+    } catch (err) {
+      setCartError(err.message || "Unable to refresh your cart.");
+    }
+  }, []);
+
   useEffect(() => {
     let isActive = true;
 
@@ -368,6 +380,7 @@ function MainApp() {
 
     try {
       const data = await sendChatMessage(userMessage, conversationId);
+      const toolCalls = data.tool_calls || [];
 
       setConversationId(data.conversation_id);
 
@@ -376,10 +389,24 @@ function MainApp() {
         {
           role: "assistant",
           content: data.response,
-          toolCalls: data.tool_calls || [],
+          toolCalls,
           usage: data.usage,
         },
       ]);
+
+      // Genie changes the cart through MCP, outside this component's
+      // direct add-to-cart handler. Re-fetch it after successful mutations.
+      const cartWasChanged = toolCalls.some((tool) => {
+        const toolName = tool.name || tool.tool;
+        return (
+          tool.status === "success" &&
+          ["add_to_cart", "place_order"].includes(toolName)
+        );
+      });
+
+      if (cartWasChanged) {
+        await refreshCartAfterChat();
+      }
     } catch (err) {
       setError(err.message || "Something went wrong. Please try again.");
     } finally {
