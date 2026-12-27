@@ -11,7 +11,7 @@ Twiggy Genie is a conversational food-ordering system built around a FastAPI com
 | **API health check** | [https://twiggy-genie-api-kfo8.onrender.com/health](https://twiggy-genie-api-kfo8.onrender.com/health) | Backend availability (`GET /health`). |
 | **Swagger / OpenAPI docs** | [https://twiggy-genie-api-kfo8.onrender.com/docs](https://twiggy-genie-api-kfo8.onrender.com/docs) | REST endpoints and request/response schemas. |
 | **Remote MCP endpoint** | `https://twiggy-genie-api-kfo8.onrender.com/mcp` | Streamable HTTP MCP server. Requires a valid `Authorization: Bearer <token>` header. |
-> **MCP access:** `/mcp` is intentionally protected; opening it in a browser without a bearer token is expected to return an authentication error. Generate an evaluator token using `POST /api/eval/token` (details below), then connect to the MCP URL using Streamable HTTP and set the bearer-token header in MCP Inspector or another MCP client.
+> **MCP access:**|[https://twiggy-genie-api-kfo8.onrender.com/mcp](https://twiggy-genie-api-kfo8.onrender.com/mcp) `/mcp` is intentionally protected; opening it in a browser without a bearer token is expected to return an authentication error. Generate an evaluator token using `POST /api/eval/token` (details below), then connect to the MCP URL using Streamable HTTP and set the bearer-token header in MCP Inspector or another MCP client.
 
 ## What to try in the live application
 
