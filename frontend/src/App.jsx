@@ -13,6 +13,7 @@ import {
   approveHighValueOrder,
   placeOrder,
   fetchProfile,
+  updateProfile,
 } from "./api";
 
 import OrdersPage from "./OrdersPage";
@@ -27,48 +28,16 @@ const suggestions = [
   "Surprise me!",
 ];
 
-const CHAT_SESSION_KEY = "twiggy.genie.chat.session";
-
-function loadSavedChat() {
-  try {
-    const raw = sessionStorage.getItem(CHAT_SESSION_KEY);
-    if (!raw) return { conversationId: null, messages: [] };
-
-    const saved = JSON.parse(raw);
-    if (!saved || !Array.isArray(saved.messages)) {
-      return { conversationId: null, messages: [] };
-    }
-
-    const messages = saved.messages.filter(
-      (item) =>
-        item &&
-        (item.role === "user" || item.role === "assistant") &&
-        typeof item.content === "string"
-    );
-
-    return {
-      conversationId:
-        typeof saved.conversationId === "string"
-          ? saved.conversationId
-          : null,
-      messages,
-    };
-  } catch {
-    return { conversationId: null, messages: [] };
-  }
-}
-
 function MainApp() {
-  const [initialChat] = useState(loadSavedChat);
   const [activeView, setActiveView] = useState("chat");
   const [profile, setProfile] = useState(null);
   const [profileLoading, setProfileLoading] = useState(true);
   const [profileError, setProfileError] = useState("");
+  const [cityUpdating, setCityUpdating] = useState(false);
+  const [cityUpdateError, setCityUpdateError] = useState("");
   const [message, setMessage] = useState("");
-  const [messages, setMessages] = useState(initialChat.messages);
-  const [conversationId, setConversationId] = useState(
-    initialChat.conversationId
-  );
+  const [messages, setMessages] = useState([]);
+  const [conversationId, setConversationId] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
@@ -130,22 +99,6 @@ function MainApp() {
     previousChatScrollTopRef.current = container.scrollTop;
   }, []);
 
-  // Preserve the active conversation across page refreshes in this browser tab.
-  useEffect(() => {
-    try {
-      if (messages.length === 0 && !conversationId) {
-        sessionStorage.removeItem(CHAT_SESSION_KEY);
-      } else {
-        sessionStorage.setItem(
-          CHAT_SESSION_KEY,
-          JSON.stringify({ conversationId, messages })
-        );
-      }
-    } catch {
-      // Chat should remain usable if browser storage is unavailable or full.
-    }
-  }, [conversationId, messages]);
-
   useEffect(() => {
     if (checkoutPreview) {
       checkoutPanelRef.current?.scrollIntoView({
@@ -202,17 +155,35 @@ function MainApp() {
     }
   }, []);
 
-  // Refresh after a successful Genie cart/order mutation without showing
-  // the full-page cart loading state.
-  const refreshCartAfterChat = useCallback(async () => {
+  const handleCityChange = async (event) => {
+    const city = event.target.value;
+    if (!city || city === profile?.city || cityUpdating) return;
+
+    setCityUpdating(true);
+    setCityUpdateError("");
+
     try {
-      const data = await fetchCart();
-      setCart(data);
-      setCartError("");
+      const updatedProfile = await updateProfile({ city });
+      setProfile(updatedProfile);
+
+      setSelectedRestaurant(null);
+      setMenuItems([]);
+      setMenuError("");
+      setCheckoutPreview(null);
+      setCheckoutError("");
+      setOrderSuccess(null);
+      setMessages([]);
+      setConversationId(null);
+
+
+      await Promise.all([loadRestaurants(), loadCart()]);
+      setRestaurantCity(city);
     } catch (err) {
-      setCartError(err.message || "Unable to refresh your cart.");
+      setCityUpdateError(err.message || "Unable to change your city.");
+    } finally {
+      setCityUpdating(false);
     }
-  }, []);
+  };
 
   useEffect(() => {
     let isActive = true;
@@ -380,7 +351,6 @@ function MainApp() {
 
     try {
       const data = await sendChatMessage(userMessage, conversationId);
-      const toolCalls = data.tool_calls || [];
 
       setConversationId(data.conversation_id);
 
@@ -389,24 +359,10 @@ function MainApp() {
         {
           role: "assistant",
           content: data.response,
-          toolCalls,
+          toolCalls: data.tool_calls || [],
           usage: data.usage,
         },
       ]);
-
-      // Genie changes the cart through MCP, outside this component's
-      // direct add-to-cart handler. Re-fetch it after successful mutations.
-      const cartWasChanged = toolCalls.some((tool) => {
-        const toolName = tool.name || tool.tool;
-        return (
-          tool.status === "success" &&
-          ["add_to_cart", "place_order"].includes(toolName)
-        );
-      });
-
-      if (cartWasChanged) {
-        await refreshCartAfterChat();
-      }
     } catch (err) {
       setError(err.message || "Something went wrong. Please try again.");
     } finally {
@@ -420,12 +376,6 @@ function MainApp() {
     setConversationId(null);
     setError("");
     setMessage("");
-
-    try {
-      sessionStorage.removeItem(CHAT_SESSION_KEY);
-    } catch {
-      // Ignore storage errors; the in-memory chat is still reset.
-    }
   };
 
   const rupees = (amount) =>
@@ -494,9 +444,48 @@ function MainApp() {
           </div>
 
           <div className="topbar-right">
-            <div className="location">
-              📍 {profile?.city || (profileLoading ? "Loading location..." : "Location unavailable")}
-            </div>
+            <label className="location" title="Choose your delivery city">
+              <span aria-hidden="true">📍</span>
+              <select
+                aria-label="Delivery city"
+                value={profile?.city || "Bengaluru"}
+                onChange={handleCityChange}
+                disabled={profileLoading || !profile || cityUpdating}
+                style={{
+                  border: "1px solid #dce4d9",
+                  borderRadius: 8,
+                  padding: "5px 7px",
+                  background: "white",
+                  color: "inherit",
+                  font: "inherit",
+                  cursor: cityUpdating ? "wait" : "pointer",
+                  maxWidth: 135,
+                }}
+              >
+                {[
+                  "Bengaluru",
+                  "Delhi",
+                  "Mumbai",
+                  "Chennai",
+                  "Hyderabad",
+                  "Pune",
+                ].map((city) => (
+                  <option key={city} value={city}>
+                    {city}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {cityUpdating && <span style={{ fontSize: 11 }}>Updating city…</span>}
+            {cityUpdateError && (
+              <span
+                role="alert"
+                title={cityUpdateError}
+                style={{ color: "#b42318", fontSize: 11, maxWidth: 220 }}
+              >
+                {cityUpdateError}
+              </span>
+            )}
 
             <div
               className="topbar-account"
@@ -520,7 +509,7 @@ function MainApp() {
           }`}
         >
           {activeView === "groups" ? (
-            <GroupOrdersPage />
+            <GroupOrdersPage city={profile?.city} />
           ) : activeView === "orders" ? (
             <OrdersPage rupees={rupees} />
           ) : (
