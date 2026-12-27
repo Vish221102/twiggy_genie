@@ -291,3 +291,13 @@ including individual checks, tool calls, latency, token usage,
 and estimated cost, are available here:
 
 [View Complete 40-Intent Evaluation Results](evaluation/evaluation_results_all_40.json)
+
+### How to use live link
+
+The live frontend automatically creates an isolated evaluator session.
+No shared demo username or password is required.
+
+For direct REST API or MCP testing, generate a dedicated evaluator bearer token using `POST /api/eval/token`.
+
+For step-by-step instructions, see [MCP Tools and Connection](#mcp-tools-and-connection).
+This section explains how to generate an evaluator bearer token, configure MCP Inspector, and connect to Twiggy Genie's remote Streamable HTTP MCP server. The MCP endpoint requires authentication; a token must be supplied in the `Authorization: Bearer <token>` header.
