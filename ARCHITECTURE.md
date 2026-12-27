@@ -77,6 +77,7 @@ The tick interval is configurable through `SIMULATOR_TICK_SECONDS` (10 seconds b
 
 
 ## 3. Data model 
+```mermaid
 erDiagram
     USER {
         string id PK
@@ -231,6 +232,7 @@ erDiagram
     GROUP_ORDER_SESSION ||--o{ GROUP_ORDER_CONFIRMATION : creates
     USER ||--o{ GROUP_ORDER_CONFIRMATION : approves
     ORDER o|--o| GROUP_ORDER_SESSION : placed_group_order
+```
 
 - **User isolation:** Each authenticated user owns their authentication tokens, individual cart items, orders, checkout confirmations, and chat conversations.
 - **Restaurant and menu:** Each restaurant can offer multiple dishes. Restaurant and dish records are shared catalog data, while carts and orders remain user-scoped.
