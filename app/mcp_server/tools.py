@@ -1,4 +1,4 @@
-"""The eight user-scoped Twiggy commerce tools exposed over MCP."""
+"""User-scoped Twiggy commerce tools exposed over MCP."""
 
 from __future__ import annotations
 
