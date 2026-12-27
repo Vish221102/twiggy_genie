@@ -65,10 +65,17 @@ def search_restaurants(
     limit: int = 20,
 ) -> list[RestaurantSummary]:
     """Filter restaurants by city, cuisine, rating, open status, dish constraints, and ETA."""
-    stmt = select(Restaurant)
-    target_city = city or user.city
-    if target_city:
-        stmt = stmt.where(Restaurant.city.ilike(target_city))
+    if city and city.strip().casefold() != user.city.strip().casefold():
+        raise GuardrailViolation(
+            code="CITY_MISMATCH",
+            message=(
+                f"Your selected city is {user.city}. Change your profile city first "
+                "to browse restaurants elsewhere."
+            ),
+            status_code=403,
+        )
+
+    stmt = select(Restaurant).where(Restaurant.city.ilike(user.city))
     if cuisine:
         stmt = stmt.where(Restaurant.cuisine.ilike(f"%{cuisine}%"))
     if min_rating is not None:
@@ -144,6 +151,15 @@ def get_menu(
             code="RESTAURANT_NOT_FOUND",
             message=f"Restaurant '{restaurant_id}' not found.",
             status_code=404,
+        )
+
+    if restaurant.city.strip().casefold() != user.city.strip().casefold():
+        raise GuardrailViolation(
+            code="CITY_MISMATCH",
+            message=(
+                f"{restaurant.name} is in {restaurant.city}, but your selected city is {user.city}."
+            ),
+            status_code=403,
         )
 
     dishes = (

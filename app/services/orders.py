@@ -94,6 +94,15 @@ def _revalidate_current_cart(db: Session, user: User, cart) -> Restaurant:
             status_code=404,
         )
 
+    if restaurant.city.strip().casefold() != user.city.strip().casefold():
+        raise GuardrailViolation(
+            code="CITY_MISMATCH",
+            message=(
+                f"Your cart restaurant is in {restaurant.city}, but your selected city is {user.city}."
+            ),
+            status_code=403,
+        )
+
     for item in cart.items:
         dish = db.get(Dish, item.dish_id)
         if dish is None:

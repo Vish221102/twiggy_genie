@@ -134,6 +134,15 @@ def add_to_cart(
             status_code=404,
         )
 
+    if restaurant.city.strip().casefold() != user.city.strip().casefold():
+        raise GuardrailViolation(
+            code="CITY_MISMATCH",
+            message=(
+                f"This restaurant is in {restaurant.city}; your selected city is {user.city}."
+            ),
+            status_code=403,
+        )
+
     # Hard code-level guardrails: closed restaurant, diet, allergens
     enforce_dish_guardrails(
         user_diet=user.diet,

@@ -100,6 +100,15 @@ def create_group_session(
             status_code=404,
         )
 
+    if restaurant.city.strip().casefold() != host.city.strip().casefold():
+        raise GuardrailViolation(
+            code="CITY_MISMATCH",
+            message=(
+                f"This restaurant is in {restaurant.city}; your selected city is {host.city}."
+            ),
+            status_code=403,
+        )
+
     if not restaurant.is_open:
         raise GuardrailViolation(
             code="RESTAURANT_CLOSED",
@@ -746,6 +755,15 @@ def _get_group_checkout_data(
             code="RESTAURANT_NOT_FOUND",
             message="The selected restaurant could not be found.",
             status_code=404,
+        )
+
+    if restaurant.city.strip().casefold() != host.city.strip().casefold():
+        raise GuardrailViolation(
+            code="CITY_MISMATCH",
+            message=(
+                f"This group belongs to {restaurant.city}, but your selected city is {host.city}."
+            ),
+            status_code=403,
         )
 
     rows = db.execute(
