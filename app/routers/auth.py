@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.config import CITY_DEFAULT_COORDS
 from app.db import get_db
 from app.guardrails import normalize_allergens, normalize_diet
-from app.models import User
+from app.models import CartItem, GroupOrderSession, User
 from app.schemas import (
     AuthResponse,
     EvalTokenRequest,
@@ -111,6 +112,31 @@ def update_profile(
         user.allergens = normalize_allergens(payload.allergens)
     if payload.city is not None:
         city = _canonical_city(payload.city)
+        if city != user.city:
+            active_group_id = db.execute(
+                select(GroupOrderSession.id).where(
+                    GroupOrderSession.host_user_id == user.id,
+                    GroupOrderSession.status.in_(["OPEN", "LOCKED"]),
+                    GroupOrderSession.expires_at > datetime.now(timezone.utc),
+                ).limit(1)
+            ).scalar_one_or_none()
+            if active_group_id is not None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=(
+                        "Finish or let your active group order expire before changing cities."
+                    ),
+                )
+
+            # Do not carry a cart from the previous city into the new city.
+            db.execute(delete(CartItem).where(CartItem.user_id == user.id))
+
+            # Keep generated demo addresses aligned with the selected city.
+            if user.address == f"Default Eval Address, {user.city}":
+                user.address = f"Default Eval Address, {city}"
+            elif user.address == f"City Center, {user.city}":
+                user.address = f"City Center, {city}"
+
         user.city = city
         if payload.lat is None and payload.lng is None:
             user.lat, user.lng = CITY_DEFAULT_COORDS[city]
