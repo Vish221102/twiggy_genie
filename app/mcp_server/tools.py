@@ -141,6 +141,33 @@ def view_cart(ctx: Context) -> CartOut:
     """View the authenticated user's current cart and calculated total."""
     return _execute_for_user(ctx, cart_service.view_cart)
 
+@mcp.tool()
+def update_cart_item(
+    ctx: Context,
+    dish_id: str,
+    quantity: int,
+) -> CartOut:
+    """Update one cart item. Set quantity to 0 to remove it."""
+
+    def operation(db: Session, user: User) -> CartOut:
+        if quantity < 0 or quantity > 50:
+            raise GuardrailViolation(
+                code="INVALID_QUANTITY",
+                message="Quantity must be between 0 and 50.",
+                status_code=422,
+            )
+
+        return cart_service.update_cart_item(
+            db, user, dish_id=dish_id, quantity=quantity
+        )
+
+    return _execute_for_user(ctx, operation)
+
+
+@mcp.tool()
+def clear_cart(ctx: Context) -> CartOut:
+    """Clear the entire cart when explicitly requested by the user."""
+    return _execute_for_user(ctx, cart_service.clear_cart)
 
 @mcp.tool()
 def preview_order(
