@@ -288,3 +288,11 @@ For an isolated local evaluation, run a separate API instance on port `8001`, co
 **Frontend:** React, Vite, JavaScript, CSS.
 
 **Deployment:** Netlify (frontend) and Render (backend).
+
+### Detailed Evaluation Results
+
+The complete case-by-case results for all 40 sample intents,
+including individual checks, tool calls, latency, token usage,
+and estimated cost, are available here:
+
+[View Complete 40-Intent Evaluation Results](evaluation/evaluation_results_all_40.json)
