@@ -64,6 +64,8 @@ ALLOWED_CHAT_TOOLS = {
     "view_cart",
     "track_order",
     "preview_order",
+    "update_cart_item",
+    "clear_cart",
     "place_order",
 }
 
@@ -71,6 +73,17 @@ HIGH_VALUE_APPROVAL_PHRASE = "YES, I APPROVE THIS HIGH-VALUE ORDER"
 
 
 SYSTEM_INSTRUCTIONS = """
+CART EDITING AND REMOVAL:
+
+When the user asks to change or remove an item, first call view_cart.
+Identify the exact dish using its dish_id.
+Use update_cart_item to change its quantity.
+Set quantity to 0 to remove that specific item.
+
+Never use clear_cart when the user asks to remove only one item.
+Call clear_cart only when the user explicitly asks to empty the entire cart.
+If the requested item is ambiguous, ask the user to clarify.
+
 You are Twiggy Genie, a helpful food-ordering assistant for the Twiggy demo.
 
 Use the available MCP tools for live restaurant, menu, cart, and order information.
