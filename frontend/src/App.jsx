@@ -28,6 +28,27 @@ const suggestions = [
   "Surprise me!",
 ];
 
+const CHAT_SESSION_KEY = "twiggy.genie.chat.session.v1";
+
+function loadSavedChat() {
+  try {
+    const saved = JSON.parse(
+      sessionStorage.getItem(CHAT_SESSION_KEY) || "null"
+    );
+
+    if (!saved || !Array.isArray(saved.messages)) {
+      return { conversationId: null, messages: [] };
+    }
+
+    return {
+      conversationId: saved.conversationId || null,
+      messages: saved.messages,
+    };
+  } catch {
+    return { conversationId: null, messages: [] };
+  }
+}
+
 function MainApp() {
   const [activeView, setActiveView] = useState("chat");
   const [profile, setProfile] = useState(null);
@@ -36,8 +57,12 @@ function MainApp() {
   const [cityUpdating, setCityUpdating] = useState(false);
   const [cityUpdateError, setCityUpdateError] = useState("");
   const [message, setMessage] = useState("");
-  const [messages, setMessages] = useState([]);
-  const [conversationId, setConversationId] = useState(null);
+  const [initialChat] = useState(loadSavedChat);
+
+  const [messages, setMessages] = useState(initialChat.messages);
+  const [conversationId, setConversationId] = useState(
+    initialChat.conversationId
+  );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
@@ -100,6 +125,22 @@ function MainApp() {
   }, []);
 
   useEffect(() => {
+    try {
+      if (!conversationId && messages.length === 0) {
+        sessionStorage.removeItem(CHAT_SESSION_KEY);
+        return;
+      }
+
+      sessionStorage.setItem(
+        CHAT_SESSION_KEY,
+        JSON.stringify({ conversationId, messages })
+      );
+    } catch {
+      // Chat remains usable if browser storage is unavailable.
+    }
+  }, [conversationId, messages]);
+
+  useEffect(() => {
     if (checkoutPreview) {
       checkoutPanelRef.current?.scrollIntoView({
         behavior: "smooth",
@@ -152,6 +193,16 @@ function MainApp() {
       setCartError(err.message || "Unable to load your cart.");
     } finally {
       setCartLoading(false);
+    }
+  }, []);
+
+  const refreshCartAfterChat = useCallback(async () => {
+    try {
+      const data = await fetchCart();
+      setCart(data);
+      setCartError("");
+    } catch (err) {
+      setCartError(err.message || "Unable to refresh your cart.");
     }
   }, []);
 
@@ -363,6 +414,23 @@ function MainApp() {
           usage: data.usage,
         },
       ]);
+
+      const cartMutationTools = [
+        "add_to_cart",
+        "update_cart_item",
+        "clear_cart",
+        "place_order",
+      ];
+
+      const cartWasChanged = (data.tool_calls || []).some(
+        (tool) =>
+          tool.status === "success" &&
+          cartMutationTools.includes(tool.name)
+      );
+
+      if (cartWasChanged) {
+        await refreshCartAfterChat();
+      }
     } catch (err) {
       setError(err.message || "Something went wrong. Please try again.");
     } finally {
