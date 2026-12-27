@@ -203,6 +203,17 @@ export async function fetchProfile() {
 }
 
 
+export async function updateProfile(updates) {
+  const response = await authorizedFetch("/api/profile", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(updates),
+  });
+
+  return readResponse(response, "Unable to update your profile.");
+}
+
+
 export async function fetchOrders() {
   const data = await authenticatedGet("/api/orders", "Unable to load your orders.");
 
